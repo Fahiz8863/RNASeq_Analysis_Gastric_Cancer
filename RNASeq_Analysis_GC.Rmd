@@ -1,0 +1,513 @@
+---
+title: "RNAseq_GastricCancer_Report.Rmd"
+author: "Fahiz Mohammed"
+date: "`r Sys.Date()`"
+output: html_document
+    toc: true
+    toc_float: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 🧩 Introduction
+
+This project performs a **comparative RNA-Seq gene expression analysis** between **gastric cancer** and **normal gastric tissues** using the dataset **GSE19826**.  
+The primary objectives are to:
+
+- Identify **significantly dysregulated genes** between cancer and normal tissues.  
+- Visualize expression patterns using **heatmaps**, **volcano plots**, and **PCA**.  
+- Explore **biological pathways** enriched among dysregulated genes to understand the molecular mechanisms of gastric cancer.  
+
+
+# ⚙️ Installation of Required Packages
+
+Before starting the RNA-Seq analysis, we need to install **Bioconductor** (if not already installed) and several R packages required for **RNA-Seq analysis, visualization, functional enrichment, and data acquisition**.
+
+```{r install-packages, message=FALSE, warning=FALSE}
+# Install Bioconductor manager if not already installed
+if (!requireNamespace("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+
+# Install core RNA-Seq analysis and visualization packages
+BiocManager::install(c(
+  "DESeq2",          # Differential expression analysis
+  "apeglm",          # Log fold change shrinkage for DESeq2
+  "EnhancedVolcano", # Volcano plots
+  "pheatmap",        # Heatmap visualization
+  "org.Hs.eg.db",    # Human gene annotation database
+  "AnnotationDbi",   # Annotation utilities
+  "clusterProfiler", # Functional enrichment analysis
+  "enrichplot",      # Enrichment visualization
+  "ggplot2",         # Data visualization
+  "dplyr"            # Data manipulation
+))
+
+# Install packages for downloading public datasets
+BiocManager::install(c(
+  "GEOquery",    # Download GEO datasets
+  "recount3",    # Access recount3 RNA-Seq datasets
+  "TCGAbiolinks" # Download TCGA datasets
+))
+```
+
+# 📦 Load Required Packages
+
+After installing the necessary packages, we load all libraries used in this analysis in one place. This ensures that all functions for **DESeq2 analysis, visualization, and functional enrichment** are available.
+
+```{r load-libraries, message=FALSE, warning=FALSE}
+# Core RNA-Seq analysis
+library(DESeq2)
+
+# Data manipulation and visualization
+library(dplyr)
+library(ggplot2)
+library(pheatmap)
+library(EnhancedVolcano)
+library(ggfortify)
+
+# Functional enrichment
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(AnnotationDbi)
+library(enrichplot)
+
+# Annotation for microarray (if applicable)
+library(hgu133plus2.db)
+```
+
+# 📥 Dataset Selection and Preparation
+
+In this step, we download the **GSE19826** dataset from GEO, filter for **gastric cancer and normal gastric tissue samples**, and prepare the expression matrix and metadata for downstream analysis.
+
+```{r dataset-prep, message=FALSE, warning=FALSE}
+# Load GEOquery package
+library(GEOquery)
+
+# Download GEO dataset
+gset <- getGEO("GSE19826", GSEMatrix = TRUE)
+
+# Check how many expression sets were returned
+length(gset)
+
+# Extract the first expression set
+gset <- gset[[1]]
+
+# View the expression data (rows = probes, columns = samples)
+exprs_data <- exprs(gset)
+head(exprs_data[, 1:5])
+
+# View sample metadata
+meta_data <- pData(gset)
+head(meta_data[, 1:6])
+
+# Check unique sample source names
+unique(meta_data$source_name_ch1)
+
+# Create a new 'condition' column
+meta_data$condition <- NA
+meta_data$condition[grep("gastric cancer tissue", meta_data$source_name_ch1, ignore.case = TRUE)] <- "Cancer"
+meta_data$condition[grep("normal gastric tissue", meta_data$source_name_ch1, ignore.case = TRUE)] <- "Normal"
+
+# Filter metadata for Cancer and Normal samples only
+meta_filtered <- meta_data[meta_data$condition %in% c("Cancer", "Normal"), ]
+
+# Subset expression data to match filtered metadata
+exprs_filtered <- exprs_data[, rownames(meta_filtered)]
+
+# Check number of samples per condition
+table(meta_filtered$condition)
+
+# Simplify metadata: keep only relevant columns
+meta_filtered <- meta_filtered[, c("title", "condition")]
+rownames(meta_filtered) <- colnames(exprs_filtered)
+head(meta_filtered)
+
+# Save processed data to CSV files
+write.csv(exprs_filtered, "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_counts.csv")
+write.csv(meta_filtered, "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_metadata.csv")
+```
+
+# 🔬 Differential Expression Analysis and Saving Results
+
+In this step, we perform **DESeq2 analysis** on the filtered GSE19826 dataset, identify **significantly differentially expressed genes (DEGs)**, and save the results for downstream analysis.
+
+```{r DESeq2-analysis, message=FALSE, warning=FALSE}
+
+# Load filtered expression and metadata files
+exprs_filtered <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_counts.csv", row.names = 1)
+meta_filtered <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_metadata.csv", row.names = 1)
+
+# Quick data checks
+dim(exprs_filtered)
+head(exprs_filtered[, 1:5])
+head(meta_filtered)
+table(meta_filtered$condition)
+
+# Create DESeq2 dataset
+dds <- DESeqDataSetFromMatrix(countData = round(exprs_filtered),
+                              colData = meta_filtered,
+                              design = ~ condition)
+
+# Run DESeq2 analysis
+dds <- DESeq(dds)
+
+# Check the available results names
+resultsNames(dds)
+
+# Extract results for Cancer vs Normal
+res <- results(dds, contrast = c("condition", "Cancer", "Normal"))
+summary(res)
+
+# Sort genes by adjusted p-value
+resOrdered <- res[order(res$padj), ]
+head(resOrdered)
+
+# Filter for significant genes (padj < 0.05 & |log2FC| > 1)
+sig_res <- subset(resOrdered, padj < 0.05 & abs(log2FoldChange) > 1)
+nrow(sig_res)  # Number of significant DEGs
+
+# Save results to CSV
+write.csv(as.data.frame(sig_res), "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/DEG_results_GSE19826.csv")
+
+# Save DESeq2 objects for future use
+saveRDS(dds, "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/dds_gse19826.rds")
+saveRDS(res, "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/res_gse19826.rds")
+```
+
+# 🧬 Gene Annotation and Mapping
+
+In this step, we **annotate significant DEGs** from GSE19826 using the **hgu133plus2.db** annotation package.  
+We map probe IDs to **gene symbols**, **Entrez IDs**, and **full gene descriptions**, which will make downstream visualization more interpretable.
+
+```{r annotation, message=FALSE, warning=FALSE}
+# Load DESeq2 results
+res <- readRDS("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/res_gse19826.rds")
+
+# Extract significant genes (padj < 0.05 and |log2FC| > 1)
+sig_res <- subset(res, padj < 0.05 & abs(log2FoldChange) > 1)
+sig_res <- na.omit(sig_res)
+
+dim(sig_res)
+head(sig_res)
+
+# Install annotation package if needed
+if (!requireNamespace("hgu133plus2.db", quietly = TRUE)) {
+  BiocManager::install("hgu133plus2.db")
+}
+
+library(hgu133plus2.db)
+
+# Map probe IDs to gene symbols
+sig_res$symbol <- mapIds(hgu133plus2.db,
+                         keys = rownames(sig_res),
+                         column = "SYMBOL",
+                         keytype = "PROBEID",
+                         multiVals = "first")
+
+# Map to Entrez IDs
+sig_res$entrez <- mapIds(hgu133plus2.db,
+                         keys = rownames(sig_res),
+                         column = "ENTREZID",
+                         keytype = "PROBEID",
+                         multiVals = "first")
+
+# Map to full gene names/descriptions
+sig_res$gene_title <- mapIds(hgu133plus2.db,
+                             keys = rownames(sig_res),
+                             column = "GENENAME",
+                             keytype = "PROBEID",
+                             multiVals = "first")
+
+# Remove entries without gene symbols
+sig_res <- sig_res[!is.na(sig_res$symbol), ]
+
+# View annotated table
+head(sig_res)
+dim(sig_res)
+
+# Save annotated results
+write.csv(sig_res,
+          "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/with_gene_symbol.csv")
+```
+
+# 📊 Visualization of Differential Expression
+
+After annotating the significant DEGs, we generate **visualizations** to better understand the data.  
+This includes:
+
+- **Volcano Plot:** Highlights significantly up- and down-regulated genes based on adjusted p-value and log2 fold change.  
+- **PCA Plot:** Shows sample clustering and overall variance between cancer and normal tissue.  
+- **Heatmap:** Displays the expression patterns of the top 50 significant genes across all samples, with rows scaled for better visual comparison.
+
+These visualizations help in quickly identifying key genes and sample relationships before downstream functional analysis.
+
+```{r annotation, message=FALSE, warning=FALSE}
+library(DESeq2)
+library(ggplot2)
+library(pheatmap)
+library(EnhancedVolcano)
+
+# Load DESeq2 objects and metadata
+dds <- readRDS("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/dds_gse19826.rds")
+meta_filtered <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_metadata.csv", row.names = 1)
+
+# Load annotated significant genes
+res <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/with_gene_symbol.csv", row.names = 1)
+
+# Volcano plot (without labels)
+EnhancedVolcano(res,
+                lab = rep('', nrow(res)),  # no labels
+                x = 'log2FoldChange',
+                y = 'padj',
+                pCutoff = 0.05,
+                FCcutoff = 1.0,
+                xlim = c(-5, 5),
+                ylim = c(0, 50),
+                pointSize = 1.0,
+                title = 'Gastric Cancer vs Normal',
+                subtitle = 'DESeq2 Differential Expression',
+                caption = 'Cutoff: padj < 0.05, |log2FC| > 1',
+                legendPosition = 'right')
+
+# PCA plot
+rld <- rlog(dds, blind = TRUE)
+plotPCA(rld, intgroup = "condition")
+
+# Heatmap of top 50 significant genes
+top_genes <- head(rownames(res), 50)
+mat <- assay(rld)[top_genes, ]
+pheatmap(mat, scale = "row", annotation_col = meta_filtered)
+```
+
+# 🧹 Data Cleaning, Annotation, and Selecting Top Variable Genes
+
+In this step, we merge the **annotated DEGs** with the expression matrix, remove duplicate gene symbols by keeping the probe with the **highest variance**, and prepare a cleaned dataset for visualization.
+
+```{r data-cleaning, message=FALSE, warning=FALSE}
+# -----------------------------
+# Step 1: Load annotated DEGs
+# -----------------------------
+annot <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/with_gene_symbol.csv",
+                  stringsAsFactors = FALSE,
+                  row.names = 1)  # keep existing rownames
+
+# Move rownames to a proper column
+annot$probeid <- rownames(annot)
+rownames(annot) <- NULL
+
+head(annot)
+dim(annot)
+
+# -----------------------------
+# Step 2: Load expression matrix
+# -----------------------------
+exprSet <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Data/gse19826_filtered_counts.csv",
+                    row.names = 1)  # rownames are probe IDs
+
+# Move rownames to a column
+exprSet$probeid <- rownames(exprSet)
+rownames(exprSet) <- NULL
+
+head(exprSet)
+dim(exprSet)
+
+# -----------------------------
+# Step 3: Merge annotation with expression data
+# -----------------------------
+expr_sig <- merge(exprSet, annot, by = "probeid")
+dim(expr_sig)
+head(expr_sig)
+
+# -----------------------------
+# Step 4: Handle duplicate gene symbols
+# -----------------------------
+# Check for duplicate symbols
+dup_genes <- expr_sig$symbol[duplicated(expr_sig$symbol)]
+length(dup_genes)
+head(dup_genes)
+
+# Identify numeric columns (expression values)
+numeric_cols <- sapply(expr_sig, is.numeric)
+
+# Calculate variance across samples for each probe
+expr_sig$var <- apply(expr_sig[, numeric_cols], 1, var)
+
+# Keep only one probe per gene (highest variance)
+expr_sig_unique <- expr_sig %>%
+  group_by(symbol) %>%
+  slice_max(var) %>%
+  ungroup()
+
+head(expr_sig_unique)
+
+# -----------------------------
+# Step 5: Save cleaned dataset
+# -----------------------------
+write.csv(expr_sig_unique,
+          "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/expr_sig_unique.csv",
+          row.names = FALSE)
+
+```
+
+# 📊 Visualization: Heatmap and PCA of Top Genes
+
+Using the cleaned dataset, we generate a **heatmap of top 50 most variable genes** and perform **PCA** to visualize sample clustering.
+
+```{r visualization, message=FALSE, warning=FALSE}
+library(ggfortify)
+
+# Set gene symbols as row names
+rownames(expr_sig_unique) <- expr_sig_unique$symbol
+
+# Extract only numeric expression columns
+numeric_cols <- sapply(expr_sig_unique, is.numeric)
+expr_sig_mat <- as.matrix(expr_sig_unique[, numeric_cols])
+
+# Scale the data (Z-score normalization)
+expr_sig_scaled <- t(scale(t(expr_sig_mat)))
+
+# Select top 50 most variable genes
+top_var_genes <- expr_sig_unique %>% 
+  arrange(desc(var)) %>% 
+  head(50)
+
+top_mat <- as.matrix(top_var_genes[, numeric_cols])
+top_mat <- t(scale(t(top_mat)))
+rownames(top_mat) <- top_var_genes$symbol
+
+# Heatmap
+pheatmap(top_mat,
+         show_rownames = TRUE,
+         show_colnames = TRUE,
+         color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+         main = "Top 50 Most Variable Genes")
+
+# PCA
+pca <- prcomp(t(expr_sig_mat), scale. = TRUE)
+autoplot(pca,
+         data = data.frame(Sample = colnames(expr_sig_mat)),
+         x = 1, y = 2,
+         main = "PCA of Samples")
+
+# Save top variable genes
+write.csv(top_var_genes, "C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/top_var_genes.csv", row.names = FALSE)
+```
+
+# 🧩 Functional Enrichment Analysis (GO)
+
+After identifying the top variable genes, we perform **Gene Ontology (GO) enrichment analysis** to understand the **biological processes** enriched in these genes.  
+We use **clusterProfiler** with **Entrez IDs** and focus on the **Biological Process (BP)** ontology.
+
+```{r go-enrichment, message=FALSE, warning=FALSE}
+# Load required libraries
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(enrichplot)
+library(ggplot2)
+
+# Read top variable genes
+sig_genes <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/top_var_genes.csv")
+head(sig_genes)
+
+# Extract Entrez ID vector
+gene_list <- as.character(sig_genes$entrez)
+
+# Perform GO enrichment analysis (Biological Process)
+ego <- enrichGO(
+  gene          = gene_list,
+  OrgDb         = org.Hs.eg.db,
+  keyType       = "ENTREZID",
+  ont           = "BP",            # BP: Biological Process
+  pAdjustMethod = "BH",
+  pvalueCutoff  = 0.05,
+  qvalueCutoff  = 0.2
+)
+
+# View top enriched GO terms
+head(ego)
+
+# Barplot of top 10 enriched GO terms
+barplot(ego, showCategory = 10, title = "GO Biological Process Enrichment")
+```
+
+# 🧬 KEGG Pathway Enrichment Analysis
+
+In addition to GO analysis, we perform **KEGG pathway enrichment** to identify key biological pathways associated with the top variable genes.
+
+```{r kegg-enrichment, message=FALSE, warning=FALSE}
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(ggplot2)
+
+# Read top variable genes
+sig_genes <- read.csv("C:/Users/HP/Desktop/Fahiz/RNAseq_cancer_project/Results/top_var_genes.csv")
+
+# Extract Entrez IDs and remove NAs
+gene_list <- as.character(sig_genes$entrez)
+gene_list <- gene_list[!is.na(gene_list)]
+
+# Check if gene list is sufficient
+if(length(gene_list) < 5){
+  warning("Gene list is small; KEGG enrichment may return NULL")
+}
+
+# Perform KEGG enrichment
+kegg <- enrichKEGG(
+  gene         = gene_list,
+  organism     = "hsa",      # human
+  keyType      = "ncbi-geneid", 
+  pvalueCutoff = 0.05
+)
+
+# View top enriched pathways
+head(kegg)
+
+# Plot top 10 KEGG pathways (if available)
+if(!is.null(kegg) && nrow(kegg) > 0){
+  barplot(kegg, showCategory = 10, title = "KEGG Pathway Enrichment")
+} else {
+  message("No KEGG pathways enriched with the current gene list.")
+}
+```
+
+# 📝 Conclusion and Interpretation
+
+In this project, we performed a **comprehensive RNA-Seq analysis** comparing gastric cancer tissue and normal gastric tissue (GSE19826). The workflow included:
+
+1. **Differential Expression Analysis:**  
+   - Using DESeq2, we identified a set of significant DEGs (padj < 0.05, |log2FC| > 1).  
+   - These DEGs were annotated with **gene symbols, Entrez IDs, and descriptions**, making downstream analyses interpretable.
+
+2. **Data Cleaning and Selection of Top Variable Genes:**  
+   - Among significant DEGs, duplicate gene symbols were removed by keeping the probe with the **highest variance**.  
+   - The **top 50 most variable genes** were used for visualization.
+
+3. **Visualization:**  
+   - **Heatmap:** Displayed expression patterns of the top genes across samples, showing clear separation between cancer and normal tissues.  
+   - **PCA:** Showed clustering of samples according to condition, supporting the differential expression results.  
+   - **Volcano Plot:** Highlighted genes with significant fold changes.
+
+4. **Functional Enrichment Analysis (GO):**  
+   - GO Biological Process enrichment revealed key processes associated with gastric cancer, such as [list top GO terms from your results].  
+   - These processes provide insight into the biological mechanisms underlying the disease.
+
+5. **KEGG Pathway Analysis:**  
+   - No significantly enriched KEGG pathways were identified with the top 50 genes.  
+   - This may be due to the small gene list size, and using all significant DEGs could yield pathway-level insights.
+
+**Overall Interpretation:**  
+
+- The analysis highlights several **key genes and biological processes** potentially involved in gastric cancer progression.  
+- The combination of **DEGs, GO enrichment, and visualizations** provides a comprehensive picture of gene expression differences.  
+- These results can be used for **hypothesis generation**, guiding further experimental validation, and identifying potential biomarkers or therapeutic targets.
+
+**Next Steps / Recommendations:**  
+
+- Expand KEGG analysis using all significant DEGs to uncover relevant pathways.  
+- Integrate these results with other omics datasets for multi-level insights.  
+- Consider experimental validation of top DEGs to confirm their role in gastric cancer.
+
+## END
