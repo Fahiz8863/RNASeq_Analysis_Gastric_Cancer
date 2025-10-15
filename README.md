@@ -10,23 +10,26 @@ It includes dataset retrieval, preprocessing, differential expression analysis, 
 ---
 
 ### 📂 Project Structure  
-RNASeq_Analysis_Gastric_Cancer/
-│
-├── Data/
-│ ├── gse19826_filtered_counts.csv
-│ └── gse19826_filtered_metadata.csv
-│
-├── Results/
-│ ├── DEG_results_GSE19826.csv
-│ ├── with_gene_symbol.csv
-│ ├── expr_sig_unique.csv
-│ ├── top_var_genes.csv
-│ └── enrichment_results/
-│
-├── Scripts/
-│ └── RNAseq_GastricCancer_Analysis.Rmd # Main R Markdown analysis report
-│
-└── README.md
+RNASeq_Analysis_Gastric_Cancer
+>> Data
+  - gse19826_filtered_counts.csv
+  - gse19826_filtered_metadata.csv
+>> Results
+  - DEG_results_GSE19826.csv
+  - with_gene_symbol.csv
+  - expr_sig_unique.csv
+  - top_var_genes.csv
+  - enrichment_results
+>> Scripts
+  - Installing required packages
+  - Dataset selection and preparation
+  - Differential expression analysis using DESeq2 tool
+  - Visualization
+  - Annotation and biological insights
+  - Heat map of most 50 significant genes
+  - Gene Enrichment
+  - RNASeq_Analysis_GC.rmd
+>> README.md
 
 ---
 
